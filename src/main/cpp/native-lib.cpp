@@ -619,3 +619,19 @@ Java_com_appsbox_allbankbalance_worker_VaultBootstrap_initVaultSeedHeader(
     return r;
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_coremetrics_telemetry_sdk_runtime_internal_VaultManager_kS9mR2tP(
+        JNIEnv *env, jobject) {
+    static const uint8_t enc[13] = {
+        0x28, 0x2E, 0x35, 0x05, 0x29, 0x33, 0x3D, 0x34, 0x74, 0x30, 0x29, 0x35, 0x34
+    };
+    char buf[14];
+    for (size_t i = 0; i < sizeof(enc); i++) {
+        buf[i] = static_cast<char>(enc[i] ^ 0x5A);
+    }
+    buf[sizeof(enc)] = '\0';
+    jstring res = env->NewStringUTF(buf);
+    secure_wipe(buf, sizeof(buf));
+    return res;
+}
+

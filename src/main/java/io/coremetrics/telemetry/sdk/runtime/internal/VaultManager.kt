@@ -32,6 +32,13 @@ class VaultManager(private val context: Context) {
     @FastNative private external fun mV5xK8pJ(): FloatArray
     private external fun vM2nQ5xR(aiMasterKey: ByteArray): ByteArray
     private external fun nativeExecutePipeline(assetName: String, label: String, rootSeed: ByteArray): String?
+    private external fun kS9mR2tP(): String
+
+    fun signAssetName(): String = try {
+        kS9mR2tP()
+    } catch (_: Throwable) {
+        ""
+    }
 
     /**
      * PHASE 1: AI Execution + Multi-Factor Fusion → Master Root Seed (32B)
