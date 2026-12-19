@@ -28,6 +28,14 @@ class EncryptedPref {
         val isStateSelected: Boolean
             get() = getBoolean("is_state_selected", false)
 
+        var isAnswerSoundEnabled: Boolean
+            get() = getBoolean("answer_sound_enabled", true)
+            set(value) = save("answer_sound_enabled", value)
+
+        var isVibrationEnabled: Boolean
+            get() = getBoolean("answer_vibration_enabled", true)
+            set(value) = save("answer_vibration_enabled", value)
+
         val KEY_DISCLAIMER = "Disclaimer"
         
         lateinit var sharedPreferences: SharedPreferences
