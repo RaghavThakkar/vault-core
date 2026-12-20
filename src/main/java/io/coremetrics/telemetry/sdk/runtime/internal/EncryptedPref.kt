@@ -49,6 +49,12 @@ class EncryptedPref {
             saveInternal(key, value)
         }
 
+        /** Synchronously persists critical key material via commit(). */
+        fun saveCommit(key: String?, value: String?) {
+            if (key == null) return
+            sharedPreferences.edit().putString(hashKey(key), value).commit()
+        }
+
         fun save(key: String?, value: Long = 0) {
             if (key == null) return
             sharedPreferences.edit().putLong(hashKey(key), value).apply()
@@ -73,7 +79,9 @@ class EncryptedPref {
             try {
                 val cipherText = KeyStoreEngine.encrypt(value ?: "")
                 if (cipherText.isNotEmpty()) {
-                    saveInternal(key, cipherText)
+                    saveCommit(key, cipherText)
+                } else {
+                    Timber.tag("CryptoEngine").e("EncryptedPref: encrypt returned empty for $key — skipping write")
                 }
             } catch (e: Exception) {
                 Timber.tag("CryptoEngine").e(e, "EncryptedPref: saveSecure failed for $key")
@@ -130,6 +138,7 @@ class EncryptedPref {
             sharedPreferences.edit().putString(hashKey(key), value).apply()
         }
 
+        @Synchronized
         fun generateSecurityKey(shouldRegenerateKeys: Boolean = false): String {
             val encryptedKey = getString(PrefKeys.MasterKeys.name, "")
             val decryptedKey =
@@ -140,20 +149,23 @@ class EncryptedPref {
                 SecureRandom().nextBytes(bytes)
                 val newKey = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 val newEncryptedKey = KeyStoreEngine.encrypt(newKey)
-                saveInternal(PrefKeys.MasterKeys.name, newEncryptedKey)
+                if (newEncryptedKey.isNotEmpty()) {
+                    saveCommit(PrefKeys.MasterKeys.name, newEncryptedKey)
+                }
                 newKey
             } else {
                 decryptedKey
             }
         }
 
+        @Synchronized
         fun getOrGenerateSalt(): String {
             val salt = getString(PrefKeys.SaltActions.name, "")
             return if (salt.isNullOrEmpty()) {
                 val bytes = ByteArray(32)
                 SecureRandom().nextBytes(bytes)
                 val newSalt = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                saveInternal(PrefKeys.SaltActions.name, newSalt)
+                saveCommit(PrefKeys.SaltActions.name, newSalt)
                 newSalt
             } else {
                 salt
@@ -170,7 +182,7 @@ class EncryptedPref {
     }
 
     fun randomized() {
-        generateDecoyKeys()
+        // Removed 59 synchronous main-thread decoy KeyStore encryptions to eliminate cold-start jank
         generateSecurityKey()
         getOrGenerateSalt()
     }

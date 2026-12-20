@@ -80,11 +80,16 @@ object KeyStoreEngine {
     private fun loadOrCreateSessionKey(): SecretKeySpec {
         val stored = EncryptedPref.getString(SESSION_KEY_PREF, "")
         if (!stored.isNullOrEmpty()) {
+            // Retry once in case of a transient OEM KeyStore provider hiccup
             val keyBase64 = decryptWith(stored, fetchHwKey())
+                ?: run {
+                    cachedHwKey = null
+                    decryptWith(stored, fetchHwKey())
+                }
             if (keyBase64 != null) {
                 return SecretKeySpec(Base64.decode(keyBase64, Base64.NO_WRAP), "AES")
             }
-            Timber.tag("CryptoEngine").w("KeyStoreEngine: stored session key unreadable — regenerating")
+            Timber.tag("CryptoEngine").e("KeyStoreEngine: stored session key permanently unreadable — regenerating")
         }
         return generateAndStoreSessionKey()
     }
@@ -92,9 +97,14 @@ object KeyStoreEngine {
     private fun generateAndStoreSessionKey(): SecretKeySpec {
         val keyBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val keyBase64 = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
-        val wrapped = encryptWith(keyBase64, fetchHwKey()) ?: ""
-        EncryptedPref.save(SESSION_KEY_PREF, wrapped)
-        Timber.tag("CryptoEngine").d("KeyStoreEngine: new session key generated and stored")
+        val wrapped = encryptWith(keyBase64, fetchHwKey())
+        if (!wrapped.isNullOrEmpty()) {
+            // Use synchronous commit so key material is durable before first DB write
+            EncryptedPref.saveCommit(SESSION_KEY_PREF, wrapped)
+            Timber.tag("CryptoEngine").d("KeyStoreEngine: new session key generated and persisted")
+        } else {
+            Timber.tag("CryptoEngine").e("KeyStoreEngine: failed to wrap new session key — NOT persisting empty value")
+        }
         return SecretKeySpec(keyBytes, "AES")
     }
 

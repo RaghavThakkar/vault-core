@@ -1,7 +1,6 @@
 package io.coremetrics.telemetry.sdk.runtime.internal
 
 import android.content.Context
-import dalvik.annotation.optimization.FastNative
 import org.tensorflow.lite.Interpreter
 import timber.log.Timber
 import java.io.FileInputStream
@@ -13,9 +12,9 @@ class VaultManager(private val context: Context) {
     init {
         try {
             System.loadLibrary("native-lib")
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             Timber.tag("VaultManager")
-                .e("Native library failed to load, using Kotlin fallback: ${e.message}")
+                .e(t, "Native library failed to load, using Kotlin fallback")
         }
     }
 
@@ -29,7 +28,8 @@ class VaultManager(private val context: Context) {
         }
     }
 
-    @FastNative private external fun mV5xK8pJ(): FloatArray
+    // Do NOT annotate with @FastNative — native implementation performs filesystem syscalls.
+    private external fun mV5xK8pJ(): FloatArray
     private external fun vM2nQ5xR(aiMasterKey: ByteArray): ByteArray
     private external fun nativeExecutePipeline(assetName: String, label: String, rootSeed: ByteArray): String?
     private external fun kS9mR2tP(): String
@@ -71,30 +71,37 @@ class VaultManager(private val context: Context) {
                 )
             }
 
-            // 2. Load TFLite Model
+            // 2. Load TFLite Model & execute with guaranteed cleanup
             val tfliteModel = loadModelFile("vault.tflite")
             val tflite = Interpreter(tfliteModel)
-
-            // 3. AI Execution
             val outputBuffer = Array(1) { FloatArray(32) }
-            tflite.run(arrayOf(aiInputs), outputBuffer)
+            try {
+                tflite.run(arrayOf(aiInputs), outputBuffer)
+            } finally {
+                tflite.close()
+            }
 
             val aiRawSeed = ByteArray(32)
             for (i in 0 until 32) {
                 aiRawSeed[i] = (outputBuffer[0][i] * 255.0f).toInt().toByte()
             }
-            tflite.close()
+            outputBuffer[0].fill(0f)
 
             // 4. Multi-Factor Fusion
             try {
                 rootSeed = vM2nQ5xR(aiRawSeed)
             } catch (_: Throwable) {
                 val sigHash = getAppSignatureHashRawKotlin()
-                for (i in 0 until 32) {
-                    rootSeed[i] = (sigHash[i].toInt() xor aiRawSeed[i].toInt()).toByte()
+                try {
+                    for (i in 0 until 32) {
+                        rootSeed[i] = (sigHash[i].toInt() xor aiRawSeed[i].toInt()).toByte()
+                    }
+                } finally {
+                    sigHash.fill(0)
                 }
+            } finally {
+                aiRawSeed.fill(0)
             }
-            aiRawSeed.fill(0)
             Timber.tag("AI_VAULT").d("success | time: %dms", System.currentTimeMillis() - startTime)
         } catch (e: Exception) {
             Timber.tag("VaultManager").w("TFLite execution failed, using fallback path: ${e.message}")
@@ -103,9 +110,15 @@ class VaultManager(private val context: Context) {
                 rootSeed = vM2nQ5xR(aiRawSeed)
             } catch (_: Throwable) {
                 val sigHash = getAppSignatureHashRawKotlin()
-                for (i in 0 until 32) {
-                    rootSeed[i] = (sigHash[i].toInt() xor aiRawSeed[i].toInt()).toByte()
+                try {
+                    for (i in 0 until 32) {
+                        rootSeed[i] = (sigHash[i].toInt() xor aiRawSeed[i].toInt()).toByte()
+                    }
+                } finally {
+                    sigHash.fill(0)
                 }
+            } finally {
+                aiRawSeed.fill(0)
             }
         }
         return rootSeed
@@ -131,14 +144,15 @@ class VaultManager(private val context: Context) {
     }
 
     private fun loadModelFile(modelFilename: String): MappedByteBuffer {
-        val fileDescriptor = context.assets.openFd(modelFilename)
-        val inputStream = FileInputStream(fileDescriptor.fileDescriptor)
-        val fileChannel = inputStream.channel
-        return fileChannel.map(
-            FileChannel.MapMode.READ_ONLY,
-            fileDescriptor.startOffset,
-            fileDescriptor.declaredLength
-        )
+        return context.assets.openFd(modelFilename).use { fileDescriptor ->
+            FileInputStream(fileDescriptor.fileDescriptor).use { inputStream ->
+                inputStream.channel.map(
+                    FileChannel.MapMode.READ_ONLY,
+                    fileDescriptor.startOffset,
+                    fileDescriptor.declaredLength
+                )
+            }
+        }
     }
 
     fun executeVaughanPipeline(assetName: String, label: String): String? {
