@@ -42,6 +42,11 @@ object KeyStoreEngine {
     // ── Software session key ──────────────────────────────────────────────────
     @Volatile private var sessionKey: SecretKeySpec? = null
 
+    // True when a wrapped session key exists in prefs but AndroidKeyStore failed to unwrap it.
+    // Callers (e.g., DatabaseProvider) must NOT wipe an existing DB while this is true.
+    @Volatile var isStoredSessionKeyUnreadable: Boolean = false
+        private set
+
     // ── Hardware key cache (used once per launch during session key wrap/unwrap) ─
     @Volatile private var cachedHwKey: SecretKey? = null
 
@@ -87,9 +92,15 @@ object KeyStoreEngine {
                     decryptWith(stored, fetchHwKey())
                 }
             if (keyBase64 != null) {
+                isStoredSessionKeyUnreadable = false
                 return SecretKeySpec(Base64.decode(keyBase64, Base64.NO_WRAP), "AES")
             }
-            Timber.tag("CryptoEngine").e("KeyStoreEngine: stored session key permanently unreadable — regenerating")
+            // Do NOT overwrite SESSION_KEY_PREF when KeyStore fails to unwrap an existing key;
+            // overwriting it would permanently orphan the SQLCipher dbKey and wipe user data.
+            isStoredSessionKeyUnreadable = true
+            Timber.tag("CryptoEngine").e("KeyStoreEngine: stored session key unreadable — preserving pref without overwriting")
+            val ephemeral = ByteArray(32).also { SecureRandom().nextBytes(it) }
+            return SecretKeySpec(ephemeral, "AES")
         }
         return generateAndStoreSessionKey()
     }
